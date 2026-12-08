@@ -1,0 +1,9 @@
+{
+  "uuid": "buttery-smooth-scroll-marker@technologyservices.dev",
+  "name": "Buttery-Smooth Scroll Marker",
+  "description": "Companion to the Buttery-Smooth autoscroll service: turns its scroll speed into perfectly smooth, frame-synced scrolling. Requires the Buttery-Smooth service.",
+  "shell-version": [
+    "50"
+  ],
+  "url": "https://github.com/TechnologyServices-Dev/Buttery-Smooth-Scroll-Marker"
+}
