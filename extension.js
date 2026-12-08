@@ -17,11 +17,15 @@
 // Windows ends autoscroll on Alt+Tab), and never send scroll events while a
 // grab is active.
 //
-// Phase 1: smooth scrolling only; the origin marker comes later.
+// While scroll mode is on, the origin marker (the Buttery-Smooth icon) sits
+// at the frozen pointer, as on Windows.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -40,6 +44,12 @@ const MAX_FRAME_US = 50_000;     // after a stall, don't jump more than 50 ms wo
 const MAX_SPEED = 100_000;       // px/s, same limit as the service's config
 const STOP_DELAY_MS = 250;       // quiet time before ending the gesture: no fling
 const RECONNECT_DELAY_MS = 1000; // one retry after a dropped connection
+// Marker size in device pixels on a 1080-line screen; it grows with the
+// screen's real pixel height (64 on 2160 lines), so it looks about the same
+// size on every screen whatever its resolution and scale setting.
+const MARKER_BASE_PX = 32;
+const MARKER_BASE_HEIGHT = 1080;
+const MARKER_FILE_SIZES = [16, 32, 64, 128, 256];  // icons/buttery-smooth-<N>.png
 
 /** True while GNOME Shell UI holds a grab (Alt+Tab, overview, menu, lock screen). */
 function shellHasPointer() {
@@ -145,10 +155,58 @@ class SmoothScroller {
     }
 }
 
+/** The origin marker: the Buttery-Smooth icon at the frozen pointer (spec §7). */
+class Marker {
+    constructor(dir) {
+        this._iconsDir = dir.get_child('icons');
+        this._icon = null;
+    }
+
+    show() {
+        this.hide();
+        const [x, y] = global.get_pointer();
+        const monitor = global.display.get_current_monitor();
+        const scale = global.display.get_monitor_scale(monitor);
+        // St's own scale: 1 when GNOME lays monitors out in logical pixels
+        // (fractional scaling, Ubuntu's default); the integer scale otherwise,
+        // in which case monitor geometry is already in device pixels.
+        const themeScale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const deviceHeight = global.display.get_monitor_geometry(monitor).height * scale / themeScale;
+        const devicePx = Math.round(MARKER_BASE_PX * Math.max(1, deviceHeight / MARKER_BASE_HEIGHT));
+        // Sharpest file: the smallest one with at least that many pixels.
+        const size = MARKER_FILE_SIZES.find(n => n >= devicePx) ?? MARKER_FILE_SIZES.at(-1);
+        const iconSize = Math.max(1, Math.round(devicePx / scale));   // St units
+        this._icon = new St.Icon({
+            gicon: new Gio.FileIcon({file: this._iconsDir.get_child(`buttery-smooth-${size}.png`)}),
+            icon_size: iconSize,
+            // Not reactive: never picked, so it can't take scroll events or
+            // clicks from the window underneath.
+            reactive: false,
+            can_focus: false,
+            track_hover: false,
+        });
+        const half = iconSize * themeScale / 2;   // in stage coordinates
+        this._icon.set_position(Math.round(x - half), Math.round(y - half));
+        Main.layoutManager.uiGroup.add_child(this._icon);   // last child: above everything
+        // Fullscreen apps (video, games) may bypass compositing; this keeps
+        // the marker visible over them while it's shown.
+        global.compositor.disable_unredirect();
+    }
+
+    hide() {
+        if (!this._icon)
+            return;
+        this._icon.destroy();
+        this._icon = null;
+        global.compositor.enable_unredirect();
+    }
+}
+
 /** The connection to the service's output socket (spec §4.7.1, §7). */
 class ServiceLink {
-    constructor(scroller) {
+    constructor(scroller, marker) {
         this._scroller = scroller;
+        this._marker = marker;
         this._cancellable = new Gio.Cancellable();
         this._conn = null;
         this._input = null;
@@ -277,6 +335,8 @@ class ServiceLink {
             this._ended = false;
             if (shellHasPointer())
                 this.shellGrabbed(global.stage.get_grab_actor());
+            else
+                this._marker.show();
             break;
         case 'v':
             if (!this._ended)   // velocity already in flight when we sent "end"
@@ -285,6 +345,7 @@ class ServiceLink {
         case 'stop':
             this._scrollMode = false;
             this._scroller.setVelocity(0, 0);
+            this._marker.hide();
             break;
         // Unknown lines: ignored, so the protocol can grow.
         }
@@ -296,6 +357,7 @@ class ServiceLink {
             return;
         this._ended = true;
         this._scroller.setVelocity(0, 0);
+        this._marker.hide();
         const what = actor?.constructor?.name ?? 'unknown';
         this._send(`end GNOME Shell UI took the pointer (${what})\n`);
     }
@@ -316,6 +378,7 @@ class ServiceLink {
         // Never keep scrolling without a live service (spec §4.10).
         this._scrollMode = false;
         this._scroller.setVelocity(0, 0);
+        this._marker.hide();
         this._closeConnection();
         console.log('Buttery-Smooth: disconnected from the service');
         this._watch();
@@ -350,7 +413,8 @@ class ServiceLink {
 export default class ButterySmoothExtension extends Extension {
     enable() {
         this._scroller = new SmoothScroller();
-        this._link = new ServiceLink(this._scroller);
+        this._marker = new Marker(this.dir);
+        this._link = new ServiceLink(this._scroller, this._marker);
 
         // Every GNOME Shell UI that takes the pointer (Main.pushModal and
         // friends) goes through Clutter.Stage.grab(); there is no signal for it.
@@ -369,6 +433,8 @@ export default class ButterySmoothExtension extends Extension {
         this._injections = null;
         this._link?.destroy();
         this._link = null;
+        this._marker?.hide();
+        this._marker = null;
         this._scroller?.destroy();
         this._scroller = null;
     }
