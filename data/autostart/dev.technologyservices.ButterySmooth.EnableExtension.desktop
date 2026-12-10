@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# No X-GNOME-Autostart-Phase: GNOME 50's gnome-session skips items that set it.
+[Desktop Entry]
+Type=Application
+Name=Buttery-Smooth smooth scrolling
+Comment=Turns on the Buttery-Smooth GNOME Shell extension once for each user
+Exec=/usr/libexec/gnome-shell-extension-buttery-smooth/enable-once
+Icon=dev.technologyservices.ButterySmooth
+OnlyShowIn=GNOME;
+NoDisplay=true
