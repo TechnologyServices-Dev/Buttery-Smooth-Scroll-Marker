@@ -18,7 +18,7 @@
 // grab is active.
 //
 // While scroll mode is on, the origin marker (the Buttery-Smooth icon) sits
-// at the frozen pointer, as on Windows.
+// at the frozen pointer, as on Windows, and the pointer itself is hidden.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -155,11 +155,17 @@ class SmoothScroller {
     }
 }
 
-/** The origin marker: the Buttery-Smooth icon at the frozen pointer (spec §7). */
+/**
+ * The origin marker: the Buttery-Smooth icon at the frozen pointer, with the
+ * pointer itself hidden (spec §7). Every way scroll mode ends calls hide().
+ */
 class Marker {
     constructor(dir) {
         this._iconsDir = dir.get_child('icons');
         this._icon = null;
+        this._cursorTracker = global.backend.get_cursor_tracker();
+        this._seat = Clutter.get_default_backend().get_default_seat();
+        this._cursorHidden = false;
     }
 
     show() {
@@ -191,9 +197,22 @@ class Marker {
         // Fullscreen apps (video, games) may bypass compositing; this keeps
         // the marker visible over them while it's shown.
         global.compositor.disable_unredirect();
+        // Hide the pointer. Counted, like GNOME Shell's own magnifier and
+        // lock screen use it, so we never fight them over visibility.
+        // A hidden pointer normally loses its focus on the window below it,
+        // and scroll events without a focus go nowhere; inhibiting unfocus
+        // first keeps the window focused, so our scrolling still reaches it.
+        this._seat.inhibit_unfocus();
+        this._cursorTracker.inhibit_cursor_visibility();
+        this._cursorHidden = true;
     }
 
     hide() {
+        if (this._cursorHidden) {
+            this._cursorHidden = false;
+            this._cursorTracker.uninhibit_cursor_visibility();
+            this._seat.uninhibit_unfocus();
+        }
         if (!this._icon)
             return;
         this._icon.destroy();
